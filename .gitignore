@@ -221,3 +221,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+#Keep porject data and predictions local
+/data/
+/outputs/
