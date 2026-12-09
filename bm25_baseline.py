@@ -3,6 +3,8 @@ from pathlib import Path
 
 import numpy as np
 import random
+import csv
+
 from tqdm import tqdm
 from rank_bm25 import BM25Okapi
 
@@ -52,7 +54,7 @@ def score_query(tokens, postings, num_products):
 
 def product_text(product):
     parts = []
-    for field in ("title", "store", "features", "description"):
+    for field in ("title", "features"):
         value = product.get(field)
         values = value if isinstance(value, list) else [value]
         parts.extend(text.strip() for text in values if isinstance(text, str) and text.strip())
@@ -60,6 +62,24 @@ def product_text(product):
 
 def query_text(instance):
     return " ".join(review["text"] for review in instance["reviews"])
+
+def write_submission(item_ids, postings, student_id):
+    test_queries = load_json("test_queries.json")
+    output_path = DATA_DIR.parent / "outputs" / f"{student_id}_final.csv"
+    output_path.parent.mkdir(exist_ok=True)
+
+    with output_path.open("w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow(["query_id"] + [f"item_id_{i}" for i in range(1, 11)])
+
+        for example in tqdm(test_queries, desc="Writing predictions", unit="query"):
+            tokens = tokenize(query_text(example))
+            scores = score_query(tokens, postings, len(item_ids))
+            top_indices = np.argsort(-scores, kind="stable")[:10]
+            predictions = [item_ids[index] for index in top_indices]
+            writer.writerow([example["query_id"], *predictions])
+
+    print(f"Saved {len(test_queries):,} predictions to {output_path}")
 
 def main():
     catalog = load_json("catalog.json")
@@ -74,7 +94,14 @@ def main():
     postings = build_postings(bm25)
     print("Index ready. Scoring 100 queries...", flush=True)
 
-    sample = random.Random(42).sample(training_queries, 100)
+    previous_sample = random.Random(42).sample(training_queries, 100)
+    previous_ids = {row["query_id"] for row in previous_sample}
+
+    unseen_queries = [
+        row for row in training_queries
+        if row["query_id"] not in previous_ids
+    ]
+    sample = random.Random(43).sample(unseen_queries, 1000)
     hits = {10: 0, 50: 0, 100: 0}
 
     for example in tqdm(sample, desc="Scoring queries", unit="query"):
@@ -90,6 +117,8 @@ def main():
 
     for cutoff, count in hits.items():
         print(f"Recall@{cutoff}: {count}/{len(sample)} ({count / len(sample):.1%})")
+
+    write_submission(item_ids, postings, "20262R0136DATA30400")
 
 
 if __name__ == "__main__":
