@@ -1,10 +1,12 @@
 import numpy as np
 import torch
 import random
+import json
+import hashlib
 from tqdm import tqdm
 from transformers import AutoModel, AutoTokenizer
 
-from bm25_baseline import load_json, product_text, query_text
+from bm25_baseline import load_json, product_text, query_text, DATA_DIR
 
 MODEL_NAME = "facebook/contriever"
 BATCH_SIZE = 16
@@ -33,6 +35,26 @@ def encode(texts, tokenizer, model, device, label):
 
     return torch.cat(vectors)
 
+def load_or_encode_catalog(item_ids, texts, tokenizer, model, device):
+    cache_key = hashlib.sha256()
+    for value in (MODEL_NAME, MAX_LENGTH, "mean_pooling", list(zip(item_ids, texts))):
+        cache_key.update(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+
+    output_dir = DATA_DIR.parent / "outputs"
+    output_dir.mkdir(exist_ok=True)
+    cache_path = output_dir / f"contriever_catalog_{cache_key.hexdigest()[:16]}.pt"
+
+    if cache_path.exists():
+        print("Loading cached catalog embeddings", flush=True)
+        return torch.load(cache_path, map_location="cpu", weights_only=True)
+
+    vectors = encode(texts, tokenizer, model, device, "Encoding catalog")
+    temp_path = cache_path.with_suffix(".tmp")
+    torch.save(vectors, temp_path)
+    temp_path.replace(cache_path)
+    print(f"Saved catalog embeddings to {cache_path}", flush=True)
+    return vectors
+
 
 def main():
     random.seed(42)
@@ -58,9 +80,9 @@ def main():
     model = AutoModel.from_pretrained(MODEL_NAME).to(device).eval()
 
     item_ids = [product["item_id"] for product in catalog]
-    catalog_vectors = encode(
+    catalog_vectors = load_or_encode_catalog(item_ids, 
         [product_text(product) for product in catalog],
-        tokenizer, model, device, "Encoding catalog",
+        tokenizer, model, device,
     )
     query_vectors = encode(
         [query_text(row) for row in sample],
