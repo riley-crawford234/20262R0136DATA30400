@@ -1,4 +1,5 @@
 import random
+import hashlib
 
 import numpy as np
 import torch
@@ -13,6 +14,7 @@ from bm25_baseline import (
     query_text,
     score_query,
     tokenize,
+    DATA_DIR,
 )
 from dense_baseline import (
     BATCH_SIZE,
@@ -55,23 +57,39 @@ def main():
     catalog_texts = [product_text(product) for product in catalog]
     query_texts = [query_text(row) for row in sample]
 
-    tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
-    model = AutoModel.from_pretrained(MODEL_NAME).to(device).eval()
+    checkpoint = DATA_DIR.parent / "outputs" / "contriever_ltr"
+
+    with (checkpoint / "model.safetensors").open("rb") as weights:
+        checkpoint_hash = hashlib.file_digest(weights, "sha256").hexdigest()
+
+    tokenizer = AutoTokenizer.from_pretrained(checkpoint)
+    model = AutoModel.from_pretrained(checkpoint).to(device).eval()
+
     catalog_vectors = load_or_encode_catalog(
-        item_ids, catalog_texts, tokenizer, model, device
+        item_ids, catalog_texts, tokenizer, model, device,
+        model_key=f"fine-tuned-contriever:{checkpoint_hash}",
     )
     query_vectors = encode(query_texts, tokenizer, model, device, "Encoding queries")
+    
+    review_texts = [review["text"] for row in sample for review in row["reviews"]]
+    review_vectors = encode(
+        review_texts, tokenizer, model, device, "Encoding individual reviews"
+    ).reshape(len(sample), 5, -1)
 
     bm25 = BM25Okapi([tokenize(text) for text in catalog_texts], k1=1.5, b=0.75)
     postings = build_postings(bm25)
     top_k = max(CUTOFFS)
-    hits = {method: dict.fromkeys(CUTOFFS, 0) for method in ("BM25", "Dense", "Hybrid")}
+    methods = ("BM25", "Dense", "Hybrid", "Review average", "Best review")
+    hits = {method: dict.fromkeys(CUTOFFS, 0) for method in methods}
     bm25_only_at_100 = 0
 
     batches = range(0, len(sample), BATCH_SIZE)
     for start in tqdm(batches, desc="Comparing rankings"):
         dense_scores = query_vectors[start:start + BATCH_SIZE] @ catalog_vectors.T
         dense_batch = dense_scores.topk(top_k, dim=1).indices.tolist()
+        review_scores = review_vectors[start:start + BATCH_SIZE] @ catalog_vectors.T
+        average_batch = review_scores.mean(dim=1).topk(top_k, dim=1).indices.tolist()
+        best_batch = review_scores.max(dim=1).values.topk(top_k, dim=1).indices.tolist()
 
         for offset, dense_indices in enumerate(dense_batch):
             query_index = start + offset
@@ -87,6 +105,8 @@ def main():
                 ("BM25", bm25_indices),
                 ("Dense", dense_indices),
                 ("Hybrid", hybrid_indices),
+                ("Review average", average_batch[offset]),
+                ("Best review", best_batch[offset]),
             ):
                 for k in CUTOFFS:
                     hits[method][k] += correct in ranking[:k]

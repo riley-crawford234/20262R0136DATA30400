@@ -9,10 +9,10 @@ from transformers import AutoModel, AutoTokenizer
 from bm25_baseline import DATA_DIR, load_json, product_text, query_text
 from dense_baseline import BATCH_SIZE, CUTOFFS, MAX_LENGTH, MODEL_NAME, encode
 
-TRAIN_EXAMPLES = 4000
+TRAIN_EXAMPLES = 8000
 TRAIN_BATCH_SIZE = 8
 LEARNING_RATE = 2e-5
-CHECKPOINT_DIR = DATA_DIR.parent / "outputs" / "contriever_ltr"
+CHECKPOINT_DIR = DATA_DIR.parent / "outputs" / "contriever_ltr_8000"
 
 
 def validation_sample(queries):

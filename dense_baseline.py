@@ -35,9 +35,9 @@ def encode(texts, tokenizer, model, device, label):
 
     return torch.cat(vectors)
 
-def load_or_encode_catalog(item_ids, texts, tokenizer, model, device):
+def load_or_encode_catalog(item_ids, texts, tokenizer, model, device, model_key=MODEL_NAME):
     cache_key = hashlib.sha256()
-    for value in (MODEL_NAME, MAX_LENGTH, "mean_pooling", list(zip(item_ids, texts))):
+    for value in (model_key, MAX_LENGTH, "mean_pooling", list(zip(item_ids, texts))):
         cache_key.update(json.dumps(value, ensure_ascii=False).encode("utf-8"))
 
     output_dir = DATA_DIR.parent / "outputs"
