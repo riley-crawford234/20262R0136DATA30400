@@ -26,7 +26,7 @@ from dense_baseline import (
 def fuse_rankings(dense_indices, bm25_indices, top_k):
     # Assignment 4, P4b Part A: weighted reciprocal rank fusion.
     scores = {}
-    for ranking, weight in ((dense_indices, 0.8), (bm25_indices, 0.2)):
+    for ranking, weight in ((dense_indices, 0.9), (bm25_indices, 0.1)):
         for rank, index in enumerate(ranking, start=1):
             scores[index] = scores.get(index, 0.0) + weight / rank
 
