@@ -69,7 +69,7 @@ def main():
         item_ids, catalog_texts, tokenizer, model, device,
         model_key=f"fine-tuned-contriever:{checkpoint_hash}",
     )
-    query_vectors = encode(query_texts, tokenizer, model, device, "Encoding queries")
+    query_vectors = encode(query_texts, tokenizer, model, device, "Encoding queries", max_length=512)
     
     review_texts = [review["text"] for row in sample for review in row["reviews"]]
     review_vectors = encode(

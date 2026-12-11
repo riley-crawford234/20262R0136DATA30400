@@ -3,6 +3,8 @@ import torch
 import random
 import json
 import hashlib
+import argparse
+import csv
 from tqdm import tqdm
 from transformers import AutoModel, AutoTokenizer
 
@@ -15,7 +17,7 @@ CUTOFFS = (10, 50, 100)
 
 
 @torch.inference_mode()
-def encode(texts, tokenizer, model, device, label):
+def encode(texts, tokenizer, model, device, label, max_length=MAX_LENGTH):
     vectors = []
 
     for start in tqdm(range(0, len(texts), BATCH_SIZE), desc=label):
@@ -24,7 +26,7 @@ def encode(texts, tokenizer, model, device, label):
             batch,
             padding=True,
             truncation=True,
-            max_length=MAX_LENGTH,
+            max_length=max_length,
             return_tensors="pt",
         ).to(device)
 
@@ -55,6 +57,29 @@ def load_or_encode_catalog(item_ids, texts, tokenizer, model, device, model_key=
     print(f"Saved catalog embeddings to {cache_path}", flush=True)
     return vectors
 
+def write_submission(item_ids, catalog_vectors, tokenizer, model, device, student_id):
+    test_queries = load_json("test_queries.json")
+    test_vectors = encode(
+        [query_text(row) for row in test_queries],
+        tokenizer, model, device, "Encoding test queries",
+    )
+
+    output_path = DATA_DIR.parent / "outputs" / "dense" / f"{student_id}_final.csv"
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with output_path.open("w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow(["query_id"] + [f"item_id_{rank}" for rank in range(1, 11)])
+
+        for start in tqdm(range(0, len(test_queries), BATCH_SIZE), desc="Writing predictions"):
+            end = start + BATCH_SIZE
+            scores = test_vectors[start:end] @ catalog_vectors.T
+            rankings = scores.topk(max(CUTOFFS), dim=1).indices[:, :10].tolist()
+
+            for row, indices in zip(test_queries[start:end], rankings):
+                writer.writerow([row["query_id"], *(item_ids[i] for i in indices)])
+
+    print(f"Saved {len(test_queries):,} predictions to {output_path}")
 
 def main():
     random.seed(42)
@@ -102,6 +127,10 @@ def main():
 
     for k, count in hits.items():
         print(f"Recall@{k}: {count}/{len(sample)} ({count / len(sample):.1%})")
+
+    write_submission(
+        item_ids, catalog_vectors, tokenizer, model, device, "20262R0136DATA30400_dense"
+    )
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 import random
+import csv
 
 import numpy as np
 import torch
@@ -9,10 +10,10 @@ from transformers import AutoModel, AutoTokenizer
 from bm25_baseline import DATA_DIR, load_json, product_text, query_text
 from dense_baseline import BATCH_SIZE, CUTOFFS, MAX_LENGTH, MODEL_NAME, encode
 
-TRAIN_EXAMPLES = 8000
+TRAIN_EXAMPLES = 4000
 TRAIN_BATCH_SIZE = 8
 LEARNING_RATE = 2e-5
-CHECKPOINT_DIR = DATA_DIR.parent / "outputs" / "contriever_ltr_8000"
+CHECKPOINT_DIR = DATA_DIR.parent / "outputs" / "contriever_ltr"
 
 
 def validation_sample(queries):
@@ -108,6 +109,31 @@ def evaluate(catalog, validation, tokenizer, model, device):
 
     for k, count in hits.items():
         print(f"Recall@{k}: {count}/{len(validation)} ({count / len(validation):.1%})")
+    return catalog_vectors
+
+def write_submission(item_ids, catalog_vectors, tokenizer, model, device, student_id):
+    test_queries = load_json("test_queries.json")
+    test_vectors = encode(
+        [query_text(row) for row in test_queries],
+        tokenizer, model, device, "Encoding test queries",
+    )
+
+    output_path = DATA_DIR.parent / "outputs" / "ltr" / f"{student_id}_final.csv"
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with output_path.open("w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow(["query_id"] + [f"item_id_{rank}" for rank in range(1, 11)])
+
+        for start in tqdm(range(0, len(test_queries), BATCH_SIZE), desc="Writing predictions"):
+            end = start + BATCH_SIZE
+            scores = test_vectors[start:end] @ catalog_vectors.T
+            rankings = scores.topk(max(CUTOFFS), dim=1).indices[:, :10].tolist()
+
+            for row, indices in zip(test_queries[start:end], rankings):
+                writer.writerow([row["query_id"], *(item_ids[i] for i in indices)])
+
+    print(f"Saved {len(test_queries):,} predictions to {output_path}")
 
 
 def main():
@@ -122,22 +148,29 @@ def main():
     catalog = load_json("catalog.json")
     queries = load_json("train_gold.json")
     validation = validation_sample(queries)
-    catalog_by_id = {product["item_id"]: product for product in catalog}
-    pairs = training_pairs(queries, validation, catalog_by_id)
-    print(f"Training pairs: {len(pairs):,}", flush=True)
+    if (CHECKPOINT_DIR / "model.safetensors").is_file():
+        print(f"Loading saved checkpoint from {CHECKPOINT_DIR}", flush=True)
+        tokenizer = AutoTokenizer.from_pretrained(CHECKPOINT_DIR)
+        model = AutoModel.from_pretrained(CHECKPOINT_DIR).to(device)
+    else:
+        catalog_by_id = {product["item_id"]: product for product in catalog}
+        pairs = training_pairs(queries, validation, catalog_by_id)
+        print(f"Training pairs: {len(pairs):,}", flush=True)
 
-    tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
-    model = AutoModel.from_pretrained(MODEL_NAME).to(device)
-    model.gradient_checkpointing_enable()
+        tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
+        model = AutoModel.from_pretrained(MODEL_NAME).to(device)
+        model.gradient_checkpointing_enable()
+        train_one_epoch(pairs, tokenizer, model, device)
 
-    train_one_epoch(pairs, tokenizer, model, device)
+        CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
+        model.save_pretrained(CHECKPOINT_DIR)
+        tokenizer.save_pretrained(CHECKPOINT_DIR)
 
-    CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
-    model.save_pretrained(CHECKPOINT_DIR)
-    tokenizer.save_pretrained(CHECKPOINT_DIR)
-    print(f"Saved fine-tuned model to {CHECKPOINT_DIR}", flush=True)
-
-    evaluate(catalog, validation, tokenizer, model, device)
+    catalog_vectors = evaluate(catalog, validation, tokenizer, model, device)
+    item_ids = [product["item_id"] for product in catalog]
+    write_submission(
+        item_ids, catalog_vectors, tokenizer, model, device, "YOUR_STUDENT_ID"
+    )
 
 
 if __name__ == "__main__":
