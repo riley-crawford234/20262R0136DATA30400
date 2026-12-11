@@ -37,9 +37,12 @@ def encode(texts, tokenizer, model, device, label, max_length=MAX_LENGTH):
 
     return torch.cat(vectors)
 
-def load_or_encode_catalog(item_ids, texts, tokenizer, model, device, model_key=MODEL_NAME):
+def load_or_encode_catalog(
+    item_ids, texts, tokenizer, model, device, model_key=MODEL_NAME,
+    max_length=MAX_LENGTH,
+):
     cache_key = hashlib.sha256()
-    for value in (model_key, MAX_LENGTH, "mean_pooling", list(zip(item_ids, texts))):
+    for value in (model_key, max_length, "mean_pooling", list(zip(item_ids, texts))):
         cache_key.update(json.dumps(value, ensure_ascii=False).encode("utf-8"))
 
     output_dir = DATA_DIR.parent / "outputs"
@@ -50,7 +53,7 @@ def load_or_encode_catalog(item_ids, texts, tokenizer, model, device, model_key=
         print("Loading cached catalog embeddings", flush=True)
         return torch.load(cache_path, map_location="cpu", weights_only=True)
 
-    vectors = encode(texts, tokenizer, model, device, "Encoding catalog")
+    vectors = encode(texts, tokenizer, model, device, "Encoding catalog", max_length=max_length)
     temp_path = cache_path.with_suffix(".tmp")
     torch.save(vectors, temp_path)
     temp_path.replace(cache_path)
