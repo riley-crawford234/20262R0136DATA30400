@@ -169,7 +169,7 @@ def main():
     catalog_vectors = evaluate(catalog, validation, tokenizer, model, device)
     item_ids = [product["item_id"] for product in catalog]
     write_submission(
-        item_ids, catalog_vectors, tokenizer, model, device, "20262R0136DATA30400_ltr"
+        item_ids, catalog_vectors, tokenizer, model, device, "YOUR_STUDENT_ID"
     )
 
 

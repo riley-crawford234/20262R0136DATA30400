@@ -1,9 +1,5 @@
 import hashlib
 import random
-from rank_bm25 import BM25Okapi
-
-from bm25_baseline import build_postings, score_query, tokenize
-from hybrid_retrieval import fuse_rankings
 
 import numpy as np
 import torch
@@ -17,9 +13,9 @@ from train_ltr import CHECKPOINT_DIR, validation_sample
 
 TRAIN_QUERY_COUNT = 1000
 PAIR_BATCH_SIZE = 8
-SHORTLIST_SIZE = 50
+SHORTLIST_SIZE = 20
 NEGATIVE_POOL_SIZE = 100
-RERANKER_DIR = DATA_DIR.parent / "outputs" / "contriever_reranker_listwise"
+RERANKER_DIR = DATA_DIR.parent / "outputs" / "contriever_reranker"
 
 
 def retrieve_candidates(query_vectors, catalog_vectors, top_k):
@@ -37,32 +33,30 @@ def pair_logits(queries, products, tokenizer, model, device):
         list(products),
         padding=True,
         truncation=True,
-        max_length=512,
+        max_length=MAX_LENGTH,
         return_tensors="pt",
     ).to(device)
     return model(**inputs).logits.squeeze(-1)
 
 
-def train_reranker(groups, tokenizer, model, device):
+def train_reranker(pairs, tokenizer, model, device):
     model.train()
     optimizer = torch.optim.AdamW(model.parameters(), lr=2e-5)
     use_cuda = device.type == "cuda"
     scaler = torch.amp.GradScaler("cuda", enabled=use_cuda)
 
-    progress = tqdm(groups, desc="Training listwise cross-encoder")
-    for query, products in progress:
+    batches = range(0, len(pairs), PAIR_BATCH_SIZE)
+    progress = tqdm(batches, desc="Training cross-encoder")
+    for start in progress:
+        queries, products, labels = zip(*pairs[start:start + PAIR_BATCH_SIZE])
+        targets = torch.tensor(labels, dtype=torch.float32, device=device)
         optimizer.zero_grad(set_to_none=True)
 
         with torch.autocast(
             device_type=device.type, dtype=torch.float16, enabled=use_cuda
         ):
-            logits = pair_logits(
-                [query] * len(products), products, tokenizer, model, device
-            )
-
-        # The correct product is first in every group.
-        target = torch.zeros(1, dtype=torch.long, device=device)
-        loss = F.cross_entropy(logits.float().unsqueeze(0), target)
+            logits = pair_logits(queries, products, tokenizer, model, device)
+            loss = F.binary_cross_entropy_with_logits(logits, targets)
 
         scaler.scale(loss).backward()
         scaler.step(optimizer)
@@ -86,14 +80,6 @@ def rerank(query, candidates, catalog_texts, tokenizer, model, device):
         )
     ]
 
-def make_shortlist(query, dense_ranking, postings, num_products):
-    scores = score_query(tokenize(query), postings, num_products)
-    bm25_ranking = np.argsort(-scores, kind="stable")[:NEGATIVE_POOL_SIZE].tolist()
-    fused = fuse_rankings(dense_ranking, bm25_ranking, SHORTLIST_SIZE)
-
-    # Keep the original dense top 10, then fill the remaining slots by fusion.
-    return list(dict.fromkeys(dense_ranking[:10] + fused))[:SHORTLIST_SIZE]
-
 
 def main():
     random.seed(42)
@@ -116,17 +102,7 @@ def main():
 
     item_ids = [product["item_id"] for product in catalog]
     positions = {item_id: i for i, item_id in enumerate(item_ids)}
-    lexical_texts = [product_text(product) for product in catalog]
-    catalog_texts = []
-
-    for product, text in zip(catalog, lexical_texts):
-        description = product.get("description")
-        parts = description if isinstance(description, list) else [description]
-        extra = " ".join(part.strip() for part in parts if isinstance(part, str))
-        catalog_texts.append(f"{text} {extra}".strip())
-
-    bm25 = BM25Okapi([tokenize(text) for text in lexical_texts], k1=1.5, b=0.75)
-    postings = build_postings(bm25)
+    catalog_texts = [product_text(product) for product in catalog]
     training_texts = [query_text(row) for row in training]
     validation_texts = [query_text(row) for row in validation]
 
@@ -141,57 +117,45 @@ def main():
         model_key=f"fine-tuned-contriever:{checkpoint_hash}",
     )
     training_vectors = encode(
-        training_texts, tokenizer, retriever, device,
-        "Encoding training queries", max_length=512,
+        training_texts, tokenizer, retriever, device, "Encoding training queries"
     )
     validation_vectors = encode(
-        validation_texts, tokenizer, retriever, device,
-        "Encoding validation queries", max_length=512,
+        validation_texts, tokenizer, retriever, device, "Encoding validation queries"
     )
-
-    training_dense = retrieve_candidates(
+    training_rankings = retrieve_candidates(
         training_vectors, catalog_vectors, NEGATIVE_POOL_SIZE
     )
-    validation_dense = retrieve_candidates(
-        validation_vectors, catalog_vectors, NEGATIVE_POOL_SIZE
+    validation_rankings = retrieve_candidates(
+        validation_vectors, catalog_vectors, SHORTLIST_SIZE
     )
     del retriever, catalog_vectors, training_vectors, validation_vectors
 
-    validation_rankings = [
-        make_shortlist(text, ranking, postings, len(item_ids))
-        for text, ranking in zip(validation_texts, validation_dense)
-    ]
-    shortlist_hits = sum(
-        positions[row["item_id"]] in ranking
-        for row, ranking in zip(validation, validation_rankings)
-    )
-    print(f"Shortlist recall@{SHORTLIST_SIZE}: {shortlist_hits / len(validation):.1%}")
-
-    groups = []
-    for row, text, ranking in zip(training, training_texts, training_dense):
+    pairs = []
+    for row, text, candidates in zip(training, training_texts, training_rankings):
         correct_id = row["item_id"]
-        candidates = make_shortlist(text, ranking, postings, len(item_ids))
-        negatives = [
-            index for index in candidates
-            if item_ids[index] != correct_id
-            and item_ids[index] not in validation_products
-        ][:3]
+        negative = next(
+            (
+                index for index in candidates
+                if item_ids[index] != correct_id
+                and item_ids[index] not in validation_products
+            ),
+            None,
+        )
+        if negative is not None:
+            pairs.append((text, catalog_texts[positions[correct_id]], 1.0))
+            pairs.append((text, catalog_texts[negative], 0.0))
 
-        if len(negatives) == 3:
-            products = [catalog_texts[positions[correct_id]]]
-            products.extend(catalog_texts[index] for index in negatives)
-            groups.append((text, products))
-
-    if not groups:
-        raise RuntimeError("No listwise training groups could be built.")
-    print(f"Training on {len(groups):,} listwise groups", flush=True)
+    if not pairs:
+        raise RuntimeError("No training pairs could be built.")
+    random.Random(45).shuffle(pairs)
+    print(f"Training on {len(pairs):,} query-product pairs", flush=True)
 
     # Stage 2: train a joint query-product scorer.
     model = AutoModelForSequenceClassification.from_pretrained(
         CHECKPOINT_DIR, num_labels=1
     ).to(device)
     model.gradient_checkpointing_enable()
-    train_reranker(groups, tokenizer, model, device)
+    train_reranker(pairs, tokenizer, model, device)
 
     model.save_pretrained(RERANKER_DIR)
     tokenizer.save_pretrained(RERANKER_DIR)
