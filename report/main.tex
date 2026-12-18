@@ -1,0 +1,249 @@
+% DATA304 final report. Compile on Overleaf with the ACM "acmsmall" template:
+% upload main.tex and references.bib, then compile with pdfLaTeX.
+% Red TBD markers are the Kaggle scores of the final eligible model: fill them in after uploading.
+% Blue RILEY markers need your input (name, case study). Remove each marker once filled in.
+\documentclass[acmsmall,nonacm]{acmart}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit}
+\usepackage{booktabs}
+\newcommand{\TBD}{\textcolor{red}{\textbf{TBD}}}
+\newcommand{\RILEY}[1]{\textcolor{blue}{[\textbf{RILEY:} #1]}}
+
+\begin{document}
+
+\title{Which Product Are These Reviews About? Two-Stage Contrastive Fine-Tuning of a Bi-Encoder}
+
+\author{\RILEY{full name}}
+\affiliation{%
+  \institution{Korea University, DATA304 Big Data Analysis}
+  \country{Republic of Korea}}
+\email{Student ID 2026952048 \quad Kaggle team: korea-dt-91}
+
+\begin{abstract}
+Each query is five user reviews of one product whose catalog link was lost. The system must return
+ten distinct product IDs from a catalog of 50{,}000 products, and is scored by Recall@10.
+Our final system is a bi-encoder: one MPNet encoder maps the joined reviews and each product's
+metadata to vectors, and products are ranked by cosine similarity. Starting from a checkpoint that
+had only general masked-language-model pretraining, we fine-tune it in two learning-to-rank
+stages: a list-wise contrastive loss with 63 in-batch negatives, then a second round that adds a
+hard negative mined by the first model. At inference we read queries up to 512 wordpieces.
+The final system reaches \TBD{} Recall@10 on Kaggle (65.9\% on our 1{,}000-query validation split),
+against 14.7\% for BM25. We also report why we discarded a stronger off-the-shelf checkpoint after
+finding Amazon QA pairs in its training configuration.
+\end{abstract}
+
+\maketitle
+
+\section{Task and evaluation protocol}
+The catalog has 50{,}000 products with a title, store, features, and description. The labeled set has
+20{,}000 queries (five reviews each, one correct product, 20{,}000 distinct products), and the test set has
+19{,}858 queries. Every query in both sets has exactly five reviews.
+
+\paragraph{Validation split.} All local comparisons use one fixed split of 1{,}000 labeled queries.
+We first set aside a 100-query pilot sample (\texttt{random.Random(42)}) used during early
+development, then drew 1{,}000 of the remaining queries with \texttt{random.Random(43)}. The products of
+these 1{,}000 queries are never used as correct answers in training, which leaves 19{,}000 training
+queries. All scripts fix the Python, NumPy, PyTorch, and CUDA seeds to 42.
+
+\paragraph{Kaggle versus validation.} We report both, labeled separately. Across the seven earlier systems we submitted, Kaggle Recall@10 differed from validation Recall@10 by
+$-0.7$ to $+3.2$ points and ranked the systems in exactly the same order (Table~\ref{tab:results}), so we used validation to choose
+between methods and Kaggle only to report them.
+
+\section{Final framework}
+Figure~\ref{fig:framework} shows the final pipeline.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners, align=center, minimum height=9mm, font=\small, inner sep=4pt},
+  data/.style={box, fill=gray!10},
+  model/.style={box, fill=blue!8},
+  arr/.style={-{Stealth[length=2mm]}, thick}]
+\node[data] (rev) {Five reviews\\(one query)};
+\node[box, right=8mm of rev] (join) {Join reviews\\$\le$512 wordpieces};
+\node[data, below=10mm of rev] (cat) {Catalog\\50{,}000 products};
+\node[box, right=8mm of cat] (ptext) {store + title + features\\+ description, $\le$384};
+\node[model, right=10mm of join, yshift=-9.5mm, minimum height=24mm] (enc)
+  {Shared MPNet\\encoder\\(two-stage\\fine-tuned)\\mean pool + L2};
+\node[box, right=10mm of enc, yshift=9.5mm] (q) {Query vector};
+\node[box, right=10mm of enc, yshift=-9.5mm] (p) {50{,}000 product\\vectors (cached)};
+\node[box, right=8mm of q, yshift=-9.5mm] (sim) {Cosine\\similarity};
+\node[data, right=8mm of sim] (out) {Top-10\\product IDs};
+\draw[arr] (rev) -- (join); \draw[arr] (cat) -- (ptext);
+\draw[arr] (join) -- (join -| enc.west); \draw[arr] (ptext) -- (ptext -| enc.west);
+\draw[arr] (q -| enc.east) -- (q); \draw[arr] (p -| enc.east) -- (p);
+\draw[arr] (q) -| (sim); \draw[arr] (p) -| (sim); \draw[arr] (sim) -- (out);
+\end{tikzpicture}
+\caption{Final framework. One encoder embeds both sides; product vectors are computed once and cached.
+Training (Section~\ref{sec:training}) changes only the encoder weights.}
+\label{fig:framework}
+\end{figure}
+
+\paragraph{Why a bi-encoder.} Reviews rarely repeat a product's title word for word; they describe use,
+fit, and quality. BM25 depends on shared words and reaches only 13.2\% validation Recall@10.
+A bi-encoder \cite{reimers2019sbert,karpukhin2020dpr} compares meaning rather than exact words, and because the
+catalog side does not depend on the query, all 50{,}000 product vectors are computed once.
+Exact search over 50{,}000 vectors is fast enough on one GPU that no approximate index is needed.
+
+\paragraph{Input text.} The five reviews are joined into one text. Encoding each review separately and
+averaging or taking the maximum product score was worse in an earlier experiment (36.0\% and 32.1\%
+versus 43.8\% for joined text with Contriever), because a single short review often mentions only one
+detail. The product text puts the store first because it is often the brand and would otherwise be cut
+by truncation, followed by title, features, and description. Products are capped at 384 wordpieces.
+
+\paragraph{Query length.} With the MPNet tokenizer, 475 of the 1{,}000 validation queries exceed
+384 wordpieces and 303 exceed 512, MPNet's position limit. Training uses 384-wordpiece queries to fit
+in 4\,GB of GPU memory, but inference reads up to 512. Section~\ref{sec:analysis} shows that the gain
+comes entirely from the long queries.
+
+\paragraph{Model eligibility.} The final encoder starts from \texttt{microsoft/mpnet-base}
+\cite{song2020mpnet}, which was pretrained with masked and permuted language modeling on about 160\,GB
+of general text, a form of pretraining the course allows. We discarded two stronger starting points.
+GTE-ModernBERT \cite{zhang2024mgte} lists Amazon QA among its contrastive training data.
+\texttt{sentence-transformers/all-mpnet-base-v2} \cite{allmpnetcard} does not mention Amazon in its
+model card's 32-dataset training table. However, its official \texttt{data\_config.json} includes
+\texttt{amazon-qa-train-pairs.jsonl.gz} (2{,}448{,}839 pairs, 5.2\% of the sampling weight). Both
+checkpoints were trained on Amazon QA for a retrieval objective, so we report their scores only as
+excluded references. Contriever \cite{izacard2022contriever} was trained contrastively on Wikipedia and
+CCNet; we use it only as a comparison because its eligibility was not confirmed with the course staff.
+
+\section{Training}\label{sec:training}
+\paragraph{Stage 1: list-wise loss with in-batch negatives.} We use one training pair per product
+(19{,}000 pairs). For a batch of $B{=}64$ queries $q_i$ and their correct products $p_i$, the score is
+$s_{ij} = \cos(q_i, p_j)/\tau$ with $\tau{=}0.05$, and the loss is the softmax cross-entropy
+\begin{equation}
+\mathcal{L} = -\frac{1}{B}\sum_{i=1}^{B} \log \frac{\exp(s_{ii})}{\sum_{j} \exp(s_{ij})},
+\end{equation}
+a list-wise learning-to-rank objective \cite{oord2018cpc} in which each query ranks its product above
+the other 63 products in the batch. A batch of 128 texts does not fit in 4\,GB, so we use gradient
+caching \cite{gao2021gradcache}: compute all vectors without storing activations, take the loss gradient
+with respect to each vector, then re-encode four texts at a time and backpropagate. This gives the
+exact gradient of the full batch. Dropout is off so that both passes give identical vectors.
+We train for a 3-epoch linear schedule (10\% warm-up, AdamW, learning rate $2{\times}10^{-5}$,
+gradient clipping at 1.0, fp16 autocast) and keep the epoch-2 checkpoint.
+
+\paragraph{Stage 2: mined hard negatives.} In-batch negatives are usually easy: a random product from
+another category. The errors that remain are near-duplicates such as the same product type from another
+brand. We therefore rank the catalog with the stage-1 model for every training query and, at each step,
+add one negative sampled from that query's top-30 wrong products \cite{xiong2021ance}. A sampled product
+that is another query's correct answer in the same batch is skipped, so it cannot count as both right and
+wrong. Each query then ranks its product against 127 wrong products. We train two more epochs with the same
+optimizer settings and keep the final checkpoint.
+
+\begin{table}[t]
+\caption{Training settings of the final system.}
+\label{tab:settings}
+\small
+\begin{tabular}{ll}
+\toprule
+Starting checkpoint & \texttt{microsoft/mpnet-base} \\
+Training queries & 19{,}000 (validation products excluded) \\
+Batch / temperature & 64 queries / $\tau = 0.05$ \\
+Stage 1 & in-batch negatives; 3-epoch schedule, epoch-2 checkpoint \\
+Stage 2 & + 1 hard negative from top-30; 2 epochs \\
+Optimizer & AdamW, $2{\times}10^{-5}$, linear decay, 10\% warm-up \\
+Max wordpieces & training 384 / 384; inference query 512, product 384 \\
+Hardware & one RTX 3050 Ti Laptop GPU (4\,GB), PyTorch 2.10.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Results}
+Table~\ref{tab:results} lists every system with a Kaggle score, plus validation-only ablations.
+
+\begin{table}[t]
+\caption{Recall@10 (\%). Kaggle: public leaderboard. Val: our 1{,}000-query split. ``--'' means not submitted.}
+\label{tab:results}
+\small
+\begin{tabular}{lrrrr}
+\toprule
+System & Kaggle R@10 & Val R@10 & Val R@50 & Val R@100 \\
+\midrule
+\multicolumn{5}{l}{\emph{Eligible}} \\
+BM25, title + features & 14.71 & 13.2 & 29.4 & 35.8 \\
+BM25, all metadata fields & -- & 12.2 & 25.7 & 34.3 \\
+ModernBERT-base, LTR on 4{,}000 pairs & -- & 33.2 & 61.5 & 73.5 \\
+MPNet-base, stage 1 (LTR, in-batch negatives) & \TBD & 58.6 & 83.9 & 92.3 \\
+MPNet-base, + stage 2 hard negatives, 384 query & -- & 64.5 & 86.3 & 93.5 \\
+\textbf{MPNet-base, + stage 2, 512 query (final)} & \textbf{\TBD} & \textbf{65.9} & 88.4 & 94.8 \\
+\midrule
+\multicolumn{5}{l}{\emph{Comparison only, eligibility not confirmed (Contriever)}} \\
+Dense retrieval, pretrained & 29.42 & 28.7 & 51.0 & 62.0 \\
+LTR, 4{,}000 pairs & 39.27 & 38.5 & 64.9 & 74.9 \\
+LTR, 512-token queries, descriptions & 43.07 & 43.8 & 70.5 & 79.8 \\
+\midrule
+\multicolumn{5}{l}{\emph{Excluded: starting checkpoint trained on Amazon QA}} \\
+GTE-ModernBERT, LTR & 64.56 & 62.6 & -- & -- \\
+all-mpnet-base-v2, stage 1 & 67.72 & 65.6 & 87.5 & 94.9 \\
+all-mpnet-base-v2, stage 2, 512 query & 74.08 & 70.9 & 90.4 & 95.9 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Main comparison.} BM25, dense retrieval, and learning-to-rank fine-tuning form a clear
+ladder: 14.7\% for BM25 and 29.4\% for pretrained dense retrieval on Kaggle, then \TBD{} for our
+two-stage fine-tuned model (65.9\% on validation). On validation, stage 1 alone reaches 58.6\%,
+hard negatives add 5.9 points, and reading 512-wordpiece queries adds 1.4 more. Fine-tuning matters most because the task's language gap is specific:
+reviews talk about experience while catalog entries list specifications, and only training on
+review--product pairs teaches the encoder to bridge the two.
+
+\paragraph{Cost of the eligible checkpoint.} The same two-stage recipe started from the excluded
+all-mpnet-base-v2 reached 70.9\% on validation, 5.0 points above our final model. That checkpoint had
+already been trained on about a billion sentence pairs, including Amazon QA; our encoder learns matching
+from only 19{,}000 course pairs. Hard negatives helped the eligible model more (+5.9 versus +3.1 points at
+384-wordpiece queries), which suggests it had more near-duplicate confusions left to fix.
+
+\paragraph{Ablations that did not help.} With Contriever, joining all five reviews beat scoring
+reviews one at a time; adding BM25 with 90/10 rank fusion changed Recall@10 by $-0.8$ to $+0.4$ points across three
+settings; and reranking with category predictions or adding a category bonus did not
+improve Recall@10 (42.9\% versus 43.8\%). On the excluded all-mpnet-base-v2 model, mixing in BM25 and the
+stage-1 model reached 69.1\% for the best of ten weightings, but only 68.1\% when the weighting was
+chosen on one half of the validation split and scored on the other, below the model alone (68.7\%).
+We therefore kept a single encoder.
+
+\section{Analysis}\label{sec:analysis}
+\paragraph{Long queries.} For the final model, reading 512 instead of 384 wordpieces changed nothing
+for the 525 validation queries that fit in 384 (348 hits in both cases) and raised the 475 long queries
+from 297 to 311 hits: 29 queries entered the top 10 and 15 left it. The excluded all-mpnet-base-v2 model
+showed the same pattern (329 to 351 long-query hits, none changed among short ones). Later reviews
+therefore carry useful details that truncation was discarding, although some extra text also pushes the
+correct product out.
+
+\paragraph{Where the correct product ranks.} The final model ranks the correct product first for
+320 of the 1{,}000 validation queries (Recall@1 32.0\%) and in the top 10 for 659. Of the 341 misses,
+225 are at ranks 11--50, 64 at 51--100, and only 52 below 100; the median miss is at rank 35, and
+Recall@30 is 80.8\%. Most errors are therefore near misses among similar products, not failures to find
+the right product type. This points to a
+cross-encoder reranker as the next step; we built one, but it did not finish training before the deadline
+on our hardware.
+
+\section{Case study}
+\RILEY{Pick one success and one failure from validation. Describe which review details identified the
+product or confused it with another, in your own words. Do not paste review text you are not comfortable
+publishing.}
+
+\paragraph{Success.} \RILEY{Candidates ranked first by the final model (validation index in
+\texttt{validation\_sample}, wordpieces): 1 (371), 4 (298), 8 (221), 11 (297), 12 (375). Pick one and describe
+what in the reviews matched the metadata.}
+
+\paragraph{Failure.} \RILEY{Candidates ranked 25--30 (index, rank, wordpieces): 2 (25, 585), 5 (30, 146),
+17 (26, 727), 21 (30, 232), 31 (26, 947). Pick one and describe which product ranked above it and why.}
+
+\section{Limitations and conclusion}
+The encoder compares one vector per side, so fine distinctions between near-identical products, such as
+size or color variants, are hard to express. Queries longer than 512 wordpieces (30\% of validation) are
+still cut, and training saw only 384. Starting from a general MLM checkpoint costs about five points
+against a sentence-trained one, which we accepted to keep Amazon data out of training. Our checkpoint search also showed that model cards can be incomplete: the training table of
+all-mpnet-base-v2 omits a dataset that its own configuration file includes. Within these limits,
+two-stage contrastive fine-tuning of an MLM-pretrained encoder raised Recall@10 from 14.7\% for BM25 to
+\TBD{} on Kaggle.
+
+\paragraph{Reproducibility and tool use.} \texttt{run\_pipeline.sh} (or \texttt{run\_pipeline.ps1} on Windows)
+trains both stages and writes the Kaggle CSV; the README lists every step. The final run took about
+4.5 hours on the laptop GPU. The code was written with help from an AI coding assistant (Claude Code), which never
+received review text; the project made no generative API calls.
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{references}
+
+\end{document}

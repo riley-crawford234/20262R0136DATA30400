@@ -21,19 +21,23 @@ from train_mpnet import (
     CHECKPOINT_DIR as START_DIR,
     LEARNING_RATE,
     OUTPUTS_DIR,
+    SAVE_EVERY,
     TRAIN_BATCH_SIZE,
     backward_in_chunks,
     load_model_and_catalog,
+    load_progress,
     product_text_with_store,
     rank_products,
+    save_progress,
     validate,
     write_submission,
 )
 
 EPOCHS = 2
+QUERY_MAX_LENGTH = 512  # final ranking reads longer queries; training used 384
 HARD_DEPTH = 30  # draw each hard negative from the model's top 30
-CHECKPOINT_DIR = OUTPUTS_DIR / "mpnet_hard"
-SUBMISSION_PATH = OUTPUTS_DIR / "mpnet_hard_submission" / "2026952048_final.csv"
+CHECKPOINT_DIR = OUTPUTS_DIR / "mpnet_base_hard"
+SUBMISSION_PATH = OUTPUTS_DIR / "mpnet_base_hard_submission" / "2026952048_final.csv"
 
 
 def train(examples, catalog_texts, tokenizer, model, device):
@@ -45,14 +49,20 @@ def train(examples, catalog_texts, tokenizer, model, device):
     total_steps = steps_per_epoch * EPOCHS
     scheduler = get_linear_schedule_with_warmup(optimizer, total_steps // 10, total_steps)
 
-    for epoch in range(1, EPOCHS + 1):
-        rng = random.Random(142 + epoch)
-        rng.shuffle(examples)
+    progress_path = CHECKPOINT_DIR / "progress.pt"
+    first_epoch, first_step = load_progress(progress_path, model, optimizer, scheduler, scaler)
+    for epoch in range(first_epoch, EPOCHS + 1):
+        # Shuffle a fresh copy for each epoch, so a restart sees the same order.
+        order = list(examples)
+        random.Random(142 + epoch).shuffle(order)
+        start_step = first_step if epoch == first_epoch else 0
         losses = []
-        progress = tqdm(range(steps_per_epoch), desc=f"Epoch {epoch}/{EPOCHS}")
+        progress = tqdm(range(start_step, steps_per_epoch), desc=f"Epoch {epoch}/{EPOCHS}",
+                        initial=start_step, total=steps_per_epoch)
         for step in progress:
             start = step * TRAIN_BATCH_SIZE
-            queries, correct, hard = zip(*examples[start:start + TRAIN_BATCH_SIZE])
+            queries, correct, hard = zip(*order[start:start + TRAIN_BATCH_SIZE])
+            rng = random.Random(1000 * epoch + step)  # same negatives after a restart
 
             # One hard negative per query. Skip any product that is another query's
             # correct answer in this batch, or it would count as both right and wrong.
@@ -71,12 +81,16 @@ def train(examples, catalog_texts, tokenizer, model, device):
             scaler.update()
             scheduler.step()
             progress.set_postfix(loss=f"{losses[-1]:.3f}")
+            if (step + 1) % SAVE_EVERY == 0:
+                save_progress(progress_path, model, optimizer, scheduler, scaler,
+                              epoch, step + 1)
 
         epoch_dir = CHECKPOINT_DIR / f"epoch_{epoch}"
         tokenizer.save_pretrained(epoch_dir)
         model.save_pretrained(epoch_dir)
-        print(f"Epoch {epoch}: mean loss {np.mean(losses):.3f}, saved {epoch_dir.name}",
-              flush=True)
+        save_progress(progress_path, model, optimizer, scheduler, scaler, epoch + 1, 0)
+        print(f"Epoch {epoch}: mean loss {np.mean(losses or [np.nan]):.3f}, "
+              f"saved {epoch_dir.name}", flush=True)
 
 
 def main():
@@ -104,7 +118,7 @@ def main():
     if not (epoch_dir / "model.safetensors").is_file():
         if args.submit:
             raise FileNotFoundError("Train the model before using --submit.")
-        if CHECKPOINT_DIR.exists():
+        if CHECKPOINT_DIR.exists() and not (CHECKPOINT_DIR / "progress.pt").exists():
             raise FileExistsError(
                 f"{CHECKPOINT_DIR} holds an unfinished run. Rename it to train again."
             )
@@ -134,9 +148,11 @@ def main():
         epoch_dir, item_ids, catalog_texts, device
     )
     if args.submit:
-        write_submission(item_ids, catalog_vectors, tokenizer, model, device, SUBMISSION_PATH)
+        write_submission(item_ids, catalog_vectors, tokenizer, model, device, SUBMISSION_PATH,
+                         QUERY_MAX_LENGTH)
     else:
-        validate(validation, item_ids, catalog_vectors, tokenizer, model, device)
+        validate(validation, item_ids, catalog_vectors, tokenizer, model, device,
+                 QUERY_MAX_LENGTH)
 
 
 if __name__ == "__main__":

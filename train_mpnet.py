@@ -20,23 +20,27 @@ from dense_baseline import (
     BATCH_SIZE,
     CUTOFFS,
     MPNET_MAX_LENGTH,
-    MPNET_MODEL_NAME,
     encode,
     load_or_encode_catalog,
 )
 from train_ltr import validation_sample
 from train_ltr_512 import dense_product_text
 
+# Masked/permuted language-model pretraining only (Song et al., 2020).
+# sentence-transformers/all-mpnet-base-v2 is not used: its data_config.json
+# includes Amazon QA pairs, which the course rules prohibit.
+BASE_MODEL = "microsoft/mpnet-base"
 EPOCHS = 3
 TRAIN_BATCH_SIZE = 64  # each query sees 1 correct and 63 wrong products
 CHUNK_SIZE = 4  # texts on the GPU at once; lower this if memory runs out
 LEARNING_RATE = 2e-5
 TEMPERATURE = 0.05
 TOP_K = 10
+SAVE_EVERY = 100  # training steps between progress saves (about 10 minutes)
 
 OUTPUTS_DIR = DATA_DIR.parent / "outputs"
-CHECKPOINT_DIR = OUTPUTS_DIR / "mpnet_ltr_store"
-SUBMISSION_PATH = OUTPUTS_DIR / "mpnet_ltr_store_submission" / "2026952048_final.csv"
+CHECKPOINT_DIR = OUTPUTS_DIR / "mpnet_base_ltr"
+SUBMISSION_PATH = OUTPUTS_DIR / "mpnet_base_ltr_submission" / "2026952048_final.csv"
 
 
 def product_text_with_store(product):
@@ -94,6 +98,29 @@ def backward_in_chunks(queries, products, tokenizer, model, device, scaler):
     return loss.item()
 
 
+def save_progress(path, model, optimizer, scheduler, scaler, epoch, step):
+    """Save everything needed to continue training after a crash."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = path.with_suffix(".tmp")  # a crash mid-save cannot leave half a file
+    torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(),
+                "scheduler": scheduler.state_dict(), "scaler": scaler.state_dict(),
+                "epoch": epoch, "step": step}, temp_path)
+    temp_path.replace(path)
+
+
+def load_progress(path, model, optimizer, scheduler, scaler):
+    """Return the (epoch, step) to start from: (1, 0) for a new run."""
+    if not path.exists():
+        return 1, 0
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    model.load_state_dict(state["model"])
+    optimizer.load_state_dict(state["optimizer"])
+    scheduler.load_state_dict(state["scheduler"])
+    scaler.load_state_dict(state["scaler"])
+    print(f"Continuing from epoch {state['epoch']}, step {state['step']}", flush=True)
+    return state["epoch"], state["step"]
+
+
 def train(pairs, tokenizer, model, device):
     # Dropout stays off so both passes produce identical vectors.
     model.eval()
@@ -103,13 +130,19 @@ def train(pairs, tokenizer, model, device):
     total_steps = steps_per_epoch * EPOCHS
     scheduler = get_linear_schedule_with_warmup(optimizer, total_steps // 10, total_steps)
 
-    for epoch in range(1, EPOCHS + 1):
-        random.Random(42 + epoch).shuffle(pairs)
+    progress_path = CHECKPOINT_DIR / "progress.pt"
+    first_epoch, first_step = load_progress(progress_path, model, optimizer, scheduler, scaler)
+    for epoch in range(first_epoch, EPOCHS + 1):
+        # Shuffle a fresh copy for each epoch, so a restart sees the same order.
+        order = list(pairs)
+        random.Random(42 + epoch).shuffle(order)
+        start_step = first_step if epoch == first_epoch else 0
         losses = []
-        progress = tqdm(range(steps_per_epoch), desc=f"Epoch {epoch}/{EPOCHS}")
+        progress = tqdm(range(start_step, steps_per_epoch), desc=f"Epoch {epoch}/{EPOCHS}",
+                        initial=start_step, total=steps_per_epoch)
         for step in progress:
             start = step * TRAIN_BATCH_SIZE
-            queries, products = zip(*pairs[start:start + TRAIN_BATCH_SIZE])
+            queries, products = zip(*order[start:start + TRAIN_BATCH_SIZE])
             optimizer.zero_grad(set_to_none=True)
             losses.append(
                 backward_in_chunks(queries, products, tokenizer, model, device, scaler)
@@ -120,18 +153,23 @@ def train(pairs, tokenizer, model, device):
             scaler.update()
             scheduler.step()
             progress.set_postfix(loss=f"{losses[-1]:.3f}")
+            if (step + 1) % SAVE_EVERY == 0:
+                save_progress(progress_path, model, optimizer, scheduler, scaler,
+                              epoch, step + 1)
 
         epoch_dir = CHECKPOINT_DIR / f"epoch_{epoch}"
         tokenizer.save_pretrained(epoch_dir)
         model.save_pretrained(epoch_dir)
-        print(f"Epoch {epoch}: mean loss {np.mean(losses):.3f}, saved {epoch_dir.name}",
-              flush=True)
+        save_progress(progress_path, model, optimizer, scheduler, scaler, epoch + 1, 0)
+        print(f"Epoch {epoch}: mean loss {np.mean(losses or [np.nan]):.3f}, "
+              f"saved {epoch_dir.name}", flush=True)
 
 
-def rank_products(texts, catalog_vectors, tokenizer, model, device, top_k):
+def rank_products(texts, catalog_vectors, tokenizer, model, device, top_k,
+                  query_max_length=MPNET_MAX_LENGTH):
     """The single ranking function used by both validation and the CSV export."""
     query_vectors = encode(texts, tokenizer, model, device, "Encoding queries",
-                           max_length=MPNET_MAX_LENGTH, normalize=True)
+                           max_length=query_max_length, normalize=True)
     rankings = []
     for start in range(0, len(texts), BATCH_SIZE):
         scores = query_vectors[start:start + BATCH_SIZE] @ catalog_vectors.T
@@ -140,9 +178,11 @@ def rank_products(texts, catalog_vectors, tokenizer, model, device, top_k):
     return rankings
 
 
-def validate(validation, item_ids, catalog_vectors, tokenizer, model, device):
+def validate(validation, item_ids, catalog_vectors, tokenizer, model, device,
+             query_max_length=MPNET_MAX_LENGTH):
     rankings = rank_products([query_text(row) for row in validation],
-                             catalog_vectors, tokenizer, model, device, max(CUTOFFS))
+                             catalog_vectors, tokenizer, model, device, max(CUTOFFS),
+                             query_max_length)
     for cutoff in CUTOFFS:
         hits = sum(row["item_id"] in [item_ids[i] for i in ranking[:cutoff]]
                    for row, ranking in zip(validation, rankings, strict=True))
@@ -150,10 +190,11 @@ def validate(validation, item_ids, catalog_vectors, tokenizer, model, device):
 
 
 def write_submission(item_ids, catalog_vectors, tokenizer, model, device,
-                     output_path=SUBMISSION_PATH):
+                     output_path=SUBMISSION_PATH, query_max_length=MPNET_MAX_LENGTH):
     test_queries = load_json("test_queries.json")
     rankings = rank_products([query_text(row) for row in test_queries],
-                             catalog_vectors, tokenizer, model, device, TOP_K)
+                             catalog_vectors, tokenizer, model, device, TOP_K,
+                             query_max_length)
     rows = [[row["query_id"], *(item_ids[i] for i in ranking)]
             for row, ranking in zip(test_queries, rankings, strict=True)]
 
@@ -212,15 +253,15 @@ def main():
     if not (epoch_dir / "model.safetensors").is_file():
         if args.submit:
             raise FileNotFoundError("Train the model before using --submit.")
-        if CHECKPOINT_DIR.exists():
+        if CHECKPOINT_DIR.exists() and not (CHECKPOINT_DIR / "progress.pt").exists():
             raise FileExistsError(
                 f"{CHECKPOINT_DIR} holds an unfinished run. Rename it to train again."
             )
         pairs = training_pairs(training_queries, validation,
                                dict(zip(item_ids, catalog_texts)))
         print(f"Training pairs: {len(pairs):,}", flush=True)
-        tokenizer = AutoTokenizer.from_pretrained(MPNET_MODEL_NAME)
-        model = AutoModel.from_pretrained(MPNET_MODEL_NAME, dtype=torch.float32).to(device)
+        tokenizer = AutoTokenizer.from_pretrained(BASE_MODEL)
+        model = AutoModel.from_pretrained(BASE_MODEL, dtype=torch.float32).to(device)
         train(pairs, tokenizer, model, device)
         del model
         torch.cuda.empty_cache()

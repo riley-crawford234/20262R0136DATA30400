@@ -15,6 +15,7 @@ MODEL_NAME = "facebook/contriever"
 MPNET_MODEL_NAME = "sentence-transformers/all-mpnet-base-v2"
 
 BATCH_SIZE = 16
+PART_SIZE = 500 * BATCH_SIZE  # whole batches, so saving in parts changes no vectors
 MAX_LENGTH = 256
 MPNET_MAX_LENGTH = 384
 CUTOFFS = (10, 50, 100)
@@ -72,15 +73,33 @@ def load_or_encode_catalog(
         print(f"Loading cached catalog embeddings from {cache_path.name}", flush=True)
         return torch.load(cache_path, map_location="cpu", weights_only=True)
 
-    vectors = encode(
-        texts,
-        tokenizer,
-        model,
-        device,
-        "Encoding catalog",
-        max_length=max_length,
-        normalize=normalize,
-    )
+    # Save finished parts, so a crash only loses the part being encoded.
+    parts_dir = cache_path.with_suffix(".parts")
+    parts_dir.mkdir(exist_ok=True)
+    parts = []
+    for start in range(0, len(texts), PART_SIZE):
+        part_path = parts_dir / f"{start}.pt"
+        if part_path.exists():
+            print(f"Reusing saved part {part_path.name}", flush=True)
+            part = torch.load(part_path, map_location="cpu", weights_only=True)
+        else:
+            part = encode(
+                texts[start:start + PART_SIZE],
+                tokenizer,
+                model,
+                device,
+                f"Encoding catalog from {start:,}",
+                max_length=max_length,
+                normalize=normalize,
+            )
+            if not part.isfinite().all():
+                raise ValueError("The GPU returned invalid vectors. Run again.")
+            temp_part = part_path.with_suffix(".tmp")
+            torch.save(part, temp_part)
+            temp_part.replace(part_path)
+        parts.append(part)
+    vectors = torch.cat(parts)
+
     temp_path = cache_path.with_suffix(".tmp")
     torch.save(vectors, temp_path)
     temp_path.replace(cache_path)
