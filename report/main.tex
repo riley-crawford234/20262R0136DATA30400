@@ -79,7 +79,7 @@ Training (Section~\ref{sec:training}) changes only the encoder weights.}
 \end{figure}
 
 \paragraph{Why a bi-encoder.} Reviews rarely repeat a product's title word for word; they describe use,
-fit, and quality. BM25 depends on shared words and reaches only 13.2\% validation Recall@10.
+fit, and quality. BM25 \cite{robertson2009bm25} depends on shared words and reaches only 13.2\% validation Recall@10.
 A bi-encoder \cite{reimers2019sbert,karpukhin2020dpr} compares meaning rather than exact words, and because the
 catalog side does not depend on the query, all 50{,}000 product vectors are computed once.
 Exact search over 50{,}000 vectors is fast enough on one GPU that no approximate index is needed.
@@ -161,7 +161,7 @@ System & Kaggle R@10 & Val R@10 & Val R@50 & Val R@100 \\
 \multicolumn{5}{l}{\emph{Eligible}} \\
 BM25, title + features & 14.71 & 13.2 & 29.4 & 35.8 \\
 BM25, all metadata fields & -- & 12.2 & 25.7 & 34.3 \\
-ModernBERT-base, LTR on 4{,}000 pairs & -- & 33.2 & 61.5 & 73.5 \\
+ModernBERT-base \cite{warner2024modernbert}, LTR on 4{,}000 pairs & -- & 33.2 & 61.5 & 73.5 \\
 MPNet-base, stage 1 (LTR, in-batch negatives) & -- & 58.6 & 83.9 & 92.3 \\
 MPNet-base, + stage 2 hard negatives, 384 query & -- & 64.5 & 86.3 & 93.5 \\
 \textbf{MPNet-base, + stage 2, 512 query (final)} & \textbf{68.68} & \textbf{65.9} & 88.4 & 94.8 \\
