@@ -11,13 +11,15 @@ by Recall@10.
 
 Queries are read up to 512 wordpieces. On the 1,000-query validation split it scores 65.9% Recall@10.
 
-## Testing in five steps
+## Testing in four steps
 
 1. Run `git lfs install`, then `git clone` this repository. The course data comes with it.
 2. Install the packages listed under Requirements.
 3. Download `final_model_bundle.zip` from [Google Drive](https://drive.google.com/file/d/14MP1VW7Q86E0Pr505uDpDJtPbERTMJVl/view?usp=sharing) and unzip it in the repository root.
-4. Run `python train_mpnet_hard.py` to print the validation Recall@10 (65.9%) in about 2 minutes.
-5. Run `python train_mpnet_hard.py --submit` to write the Kaggle CSV in about 13 minutes.
+4. Run `bash run_pipeline.sh`. With the model from step 3 in place, it skips training, prints the
+   validation Recall@10 (65.9%), and writes the Kaggle CSV to
+   `outputs/mpnet_base_hard_submission/2026952048_final.csv` (about 20 minutes, measured on a fresh clone).
+   Without the model, the same script trains everything from scratch first (about 4.5 hours).
 
 ## Requirements
 
@@ -51,7 +53,14 @@ It contains:
 - the final checkpoint, `outputs/mpnet_base_hard/epoch_2/`
 - its precomputed catalog vectors, `outputs/mpnet_ltr_store_catalog_7b60cf7255c2bb41.pt`
 
-Unzip it in the repository root. The paths inside the zip already start with `outputs/`. Then:
+Unzip it in the repository root. The paths inside the zip already start with `outputs/`. Then run:
+
+```
+bash run_pipeline.sh
+```
+
+It detects the downloaded checkpoint, skips training, and runs validation and the CSV export
+(about 20 minutes in total, measured on a fresh clone). Or run the two steps one at a time:
 
 | Command | What it does | Time on an RTX 3050 Ti laptop GPU |
 |---|---|---|
@@ -62,11 +71,13 @@ Neither command trains when the checkpoint is present.
 
 - **Catalog vectors:** they are reused only if the checkpoint and catalog are byte-identical, since the cache key is a SHA-256 hash of both. Otherwise they are recomputed, which takes about 20 more minutes.
 - **Checkpoint hash:** SHA-256 of `model.safetensors` is `078b6834cb26220acb99fc86be5d7933501b0e85b731118bc9c6ba08364c40a1`.
-- **Submitted CSV:** our submission is also in `submission/2026952048_final.csv`, so the output can be compared with it.
+- **Submitted CSV:** my submission is also in `submission/2026952048_final.csv`, so the output can be compared with it.
 
 ## Reproduce from scratch (about 4.5 hours)
 
 Linux/macOS: `bash run_pipeline.sh`. Windows: `powershell -ExecutionPolicy Bypass -File run_pipeline.ps1`.
+`run_pipeline.sh` trains only when no checkpoint is present in `outputs/mpnet_base_hard/epoch_2/`,
+so to retrain from scratch, do not unzip the model bundle.
 The Windows script retries a step after a crash and logs to `outputs/logs/mpnet_base_pipeline.log`.
 
 The steps, which you can also run one at a time:
@@ -94,18 +105,33 @@ Notes:
 | MPNet-base, stage 2, 384-wordpiece queries | 64.5 | 86.3 | 93.5 |
 | **MPNet-base, stage 2, 512-wordpiece queries (final)** | **65.9** | **88.4** | **94.8** |
 
-Earlier experiments used other checkpoints, which we excluded or kept for comparison only. See the report for details.
+Earlier experiments used other checkpoints, which I excluded or kept for comparison only. See the report for details.
 
 - **GTE-ModernBERT and all-mpnet-base-v2:** excluded, because both were trained on Amazon QA pairs.
 - **Contriever:** comparison only.
 - **Their scripts:** `train_ltr.py`, `train_ltr_512.py`, `train_gte.py`, `gte_baseline.py`, `hybrid_retrieval.py`, `fusion.py` and `train_reranker.py` (an unfinished cross-encoder) are kept for the record.
+
+## Model eligibility
+
+The final model starts from `microsoft/mpnet-base`, which only had general masked and permuted
+language-model pretraining (no Amazon data, no QA or retrieval fine-tuning):
+
+- Hugging Face page: https://huggingface.co/microsoft/mpnet-base
+- Official paper (pretraining data in Section 4): https://arxiv.org/abs/2004.09297
+- Official code: https://github.com/microsoft/MPNet
+
+I first built the model on `sentence-transformers/all-mpnet-base-v2`. Its model card does not
+mention Amazon data, but I noticed that its official training configuration lists Amazon QA pairs
+(`amazon-qa-train-pairs.jsonl.gz`):
+https://huggingface.co/sentence-transformers/all-mpnet-base-v2/blob/main/data_config.json
+The course does not allow checkpoints trained on Amazon data for QA or retrieval, so I retrained
+both stages from `microsoft/mpnet-base`. The final submission uses only that model.
 
 ## Files
 
 - `bm25_baseline.py`: data loading, BM25 baseline
 - `dense_baseline.py`: encoding and cached catalog vectors
 - `train_mpnet.py`, `train_mpnet_hard.py`: the final two training stages
-- `report/`: LaTeX report (ACM acmsmall), compile `main.tex` with `references.bib`
 - `submission/2026952048_final.csv`: the submitted Kaggle predictions (query and product IDs only)
 - `run_pipeline.sh`, `run_pipeline.ps1`: run every training step in order
 
