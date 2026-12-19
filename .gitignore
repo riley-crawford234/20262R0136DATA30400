@@ -222,6 +222,5 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-#Keep porject data and predictions local
-/data/
+# Keep model outputs and caches local (the course data in data/ is committed with Git LFS)
 /outputs/

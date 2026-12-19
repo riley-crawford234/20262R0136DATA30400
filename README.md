@@ -11,6 +11,14 @@ by Recall@10.
 
 Queries are read up to 512 wordpieces. On the 1,000-query validation split it scores 65.9% Recall@10.
 
+## Testing in five steps
+
+1. Run `git lfs install`, then `git clone` this repository. The course data comes with it.
+2. Install the packages listed under Requirements.
+3. Download `final_model_bundle.zip` from the Releases page and unzip it in the repository root.
+4. Run `python train_mpnet_hard.py` to print the validation Recall@10 (65.9%) in about 2 minutes.
+5. Run `python train_mpnet_hard.py --submit` to write the Kaggle CSV in about 13 minutes.
+
 ## Requirements
 
 - Python 3.11, PyTorch 2.10.0 (CUDA 12.8), transformers 5.27.0, numpy 2.0.1, tqdm 4.70.1, rank_bm25 0.2.2
@@ -23,7 +31,9 @@ pip install transformers==5.27.0 numpy==2.0.1 tqdm==4.70.1 rank_bm25==0.2.2
 
 ## Data
 
-The data is not in this repository. Put the three course files in `data/`:
+The three course files are in `data/`, stored with Git LFS because they are large. Install Git LFS
+(`git lfs install`, once per machine) **before** cloning, otherwise `data/` holds small pointer files
+instead of the data. In an existing clone, `git lfs pull` fetches them.
 
 ```
 data/catalog.json        50,000 products (item_id, title, store, features, description, ...)
@@ -33,8 +43,8 @@ data/test_queries.json   19,858 test queries
 
 ## Quick check (no training, about 15 minutes)
 
-Training takes about 4.5 hours, so the trained model is provided. Download the bundle:
-**[LINK TO BE ADDED]** (`final_model_bundle.zip`, 592 MB).
+Training takes about 4.5 hours, so the trained model is provided. Download `final_model_bundle.zip`
+(592 MB) from this repository's **Releases** page (release `v1.0`, "Final model").
 
 It contains:
 
