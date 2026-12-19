@@ -31,7 +31,30 @@ data/train_gold.json     20,000 labeled queries (five reviews + correct item_id)
 data/test_queries.json   19,858 test queries
 ```
 
-## Reproduce the final submission
+## Quick check (no training, about 15 minutes)
+
+Training takes about 4.5 hours, so the trained model is provided. Download the bundle:
+**[LINK TO BE ADDED]** (`final_model_bundle.zip`, 592 MB).
+
+It contains:
+
+- the final checkpoint, `outputs/mpnet_base_hard/epoch_2/`
+- its precomputed catalog vectors, `outputs/mpnet_ltr_store_catalog_7b60cf7255c2bb41.pt`
+
+Unzip it in the repository root. The paths inside the zip already start with `outputs/`. Then:
+
+| Command | What it does | Time on an RTX 3050 Ti laptop GPU |
+|---|---|---|
+| `python train_mpnet_hard.py` | Validation on the 1,000-query split: prints Recall@10 65.9%, @50 88.4%, @100 94.8% | 1.6 min (measured) |
+| `python train_mpnet_hard.py --submit` | Writes `outputs/mpnet_base_hard_submission/2026952048_final.csv` | 13 min (measured) |
+
+Neither command trains when the checkpoint is present.
+
+- **Catalog vectors:** they are reused only if the checkpoint and catalog are byte-identical, since the cache key is a SHA-256 hash of both. Otherwise they are recomputed, which takes about 20 more minutes.
+- **Checkpoint hash:** SHA-256 of `model.safetensors` is `078b6834cb26220acb99fc86be5d7933501b0e85b731118bc9c6ba08364c40a1`.
+- **Submitted CSV:** our submission is also in `submission/2026952048_final.csv`, so the output can be compared with it.
+
+## Reproduce from scratch (about 4.5 hours)
 
 Linux/macOS: `bash run_pipeline.sh`. Windows: `powershell -ExecutionPolicy Bypass -File run_pipeline.ps1`.
 The Windows script retries a step after a crash and logs to `outputs/logs/mpnet_base_pipeline.log`.
@@ -51,11 +74,6 @@ Notes:
 - **Catalog vectors:** cached in `outputs/` under a name derived from the model weights, so they are only computed once per model.
 - **Fixed settings:** all seeds are fixed (42). The validation split comes from `validation_sample` in `train_ltr.py`.
 - **Validation and the Kaggle CSV:** both call the same ranking function.
-
-## Trained checkpoints
-
-The final checkpoint (`outputs/mpnet_base_hard/epoch_2`, 438 MB) is too large for GitHub.
-Download: **[LINK TO BE ADDED]**. Put it at `outputs/mpnet_base_hard/epoch_2`, then step 3 alone writes the CSV.
 
 ## Validation results (1,000 queries)
 
@@ -78,6 +96,8 @@ Earlier experiments used other checkpoints, which we excluded or kept for compar
 - `dense_baseline.py`: encoding and cached catalog vectors
 - `train_mpnet.py`, `train_mpnet_hard.py`: the final two training stages
 - `report/`: LaTeX report (ACM acmsmall), compile `main.tex` with `references.bib`
+- `submission/2026952048_final.csv`: the submitted Kaggle predictions (query and product IDs only)
+- `run_pipeline.sh`, `run_pipeline.ps1`: run every training step in order
 
 ## Data privacy
 
