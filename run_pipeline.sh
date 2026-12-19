@@ -4,7 +4,7 @@
 # Each step prints only counts, losses and Recall@K, never review text.
 #
 # If the released checkpoint is unzipped into outputs/ (see README), training is
-# skipped and this script only validates and writes the CSV (about 15 minutes).
+# skipped and this script only validates and writes the CSV (about 20 minutes, measured on a fresh clone).
 # Otherwise it trains both stages first (about 4.5 hours on a 4 GB laptop GPU).
 set -euo pipefail
 PYTHON="${PYTHON:-python}"

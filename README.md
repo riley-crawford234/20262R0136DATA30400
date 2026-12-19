@@ -41,7 +41,7 @@ data/train_gold.json     20,000 labeled queries (five reviews + correct item_id)
 data/test_queries.json   19,858 test queries
 ```
 
-## Quick check (no training, about 15 minutes)
+## Quick check (no training, about 20 minutes)
 
 Training takes about 4.5 hours, so the trained model is provided. Download `final_model_bundle.zip`
 (592 MB) from Google Drive: https://drive.google.com/file/d/14MP1VW7Q86E0Pr505uDpDJtPbERTMJVl/view?usp=sharing
