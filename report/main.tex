@@ -1,7 +1,6 @@
 % DATA304 final report. Compile on Overleaf with the ACM "acmsmall" template:
 % upload main.tex and references.bib, then compile with pdfLaTeX.
 % Blue RILEY markers below need your input; remove each once filled in.
-% Blue RILEY markers need your input (name, case study). Remove each marker once filled in.
 \documentclass[acmsmall,nonacm]{acmart}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,positioning,fit}
@@ -238,7 +237,9 @@ all-mpnet-base-v2 omits a dataset that its own configuration file includes. With
 two-stage contrastive fine-tuning of an MLM-pretrained encoder raised Recall@10 from 14.7\% for BM25 to
 68.68\% on Kaggle.
 
-\paragraph{Reproducibility and tool use.} \texttt{run\_pipeline.sh} (or \texttt{run\_pipeline.ps1} on Windows)
+\paragraph{Reproducibility and tool use.} Code, data, and instructions are at
+\url{https://github.com/riley-crawford234/20262R0136DATA30400}; the trained checkpoint is linked from its README.
+\texttt{run\_pipeline.sh} (or \texttt{run\_pipeline.ps1} on Windows)
 trains both stages and writes the Kaggle CSV; the README lists every step. The full run took about
 4.5 hours on the laptop GPU; with the released checkpoint and catalog vectors, validation takes 1.6 minutes and the CSV 13 minutes. The code was written with help from an AI coding assistant (Claude Code), which never
 received review text; the project made no generative API calls.
