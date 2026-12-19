@@ -15,7 +15,7 @@ Queries are read up to 512 wordpieces. On the 1,000-query validation split it sc
 
 1. Run `git lfs install`, then `git clone` this repository. The course data comes with it.
 2. Install the packages listed under Requirements.
-3. Download `final_model_bundle.zip` from the Releases page and unzip it in the repository root.
+3. Download `final_model_bundle.zip` from [Google Drive](https://drive.google.com/file/d/14MP1VW7Q86E0Pr505uDpDJtPbERTMJVl/view?usp=sharing) and unzip it in the repository root.
 4. Run `python train_mpnet_hard.py` to print the validation Recall@10 (65.9%) in about 2 minutes.
 5. Run `python train_mpnet_hard.py --submit` to write the Kaggle CSV in about 13 minutes.
 
@@ -44,7 +44,7 @@ data/test_queries.json   19,858 test queries
 ## Quick check (no training, about 15 minutes)
 
 Training takes about 4.5 hours, so the trained model is provided. Download `final_model_bundle.zip`
-(592 MB) from this repository's **Releases** page (release `v1.0`, "Final model").
+(592 MB) from Google Drive: https://drive.google.com/file/d/14MP1VW7Q86E0Pr505uDpDJtPbERTMJVl/view?usp=sharing
 
 It contains:
 
