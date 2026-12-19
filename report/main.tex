@@ -1,6 +1,6 @@
 % DATA304 final report. Compile on Overleaf with the ACM "acmsmall" template:
 % upload main.tex and references.bib, then compile with pdfLaTeX.
-% Red TBD markers are the Kaggle scores of the final eligible model: fill them in after uploading.
+% Blue RILEY markers below need your input; remove each once filled in.
 % Blue RILEY markers need your input (name, case study). Remove each marker once filled in.
 \documentclass[acmsmall,nonacm]{acmart}
 \usepackage{tikz}
@@ -27,7 +27,7 @@ metadata to vectors, and products are ranked by cosine similarity. Starting from
 had only general masked-language-model pretraining, we fine-tune it in two learning-to-rank
 stages: a list-wise contrastive loss with 63 in-batch negatives, then a second round that adds a
 hard negative mined by the first model. At inference we read queries up to 512 wordpieces.
-The final system reaches \TBD{} Recall@10 on Kaggle (65.9\% on our 1{,}000-query validation split),
+The final system reaches 68.68\% Recall@10 on Kaggle (65.9\% on our 1{,}000-query validation split),
 against 14.7\% for BM25. We also report why we discarded a stronger off-the-shelf checkpoint after
 finding Amazon QA pairs in its training configuration.
 \end{abstract}
@@ -45,7 +45,7 @@ development, then drew 1{,}000 of the remaining queries with \texttt{random.Rand
 these 1{,}000 queries are never used as correct answers in training, which leaves 19{,}000 training
 queries. All scripts fix the Python, NumPy, PyTorch, and CUDA seeds to 42.
 
-\paragraph{Kaggle versus validation.} We report both, labeled separately. Across the seven earlier systems we submitted, Kaggle Recall@10 differed from validation Recall@10 by
+\paragraph{Kaggle versus validation.} We report both, labeled separately. Across the eight systems we submitted, Kaggle Recall@10 differed from validation Recall@10 by
 $-0.7$ to $+3.2$ points and ranked the systems in exactly the same order (Table~\ref{tab:results}), so we used validation to choose
 between methods and Kaggle only to report them.
 
@@ -163,9 +163,9 @@ System & Kaggle R@10 & Val R@10 & Val R@50 & Val R@100 \\
 BM25, title + features & 14.71 & 13.2 & 29.4 & 35.8 \\
 BM25, all metadata fields & -- & 12.2 & 25.7 & 34.3 \\
 ModernBERT-base, LTR on 4{,}000 pairs & -- & 33.2 & 61.5 & 73.5 \\
-MPNet-base, stage 1 (LTR, in-batch negatives) & \TBD & 58.6 & 83.9 & 92.3 \\
+MPNet-base, stage 1 (LTR, in-batch negatives) & -- & 58.6 & 83.9 & 92.3 \\
 MPNet-base, + stage 2 hard negatives, 384 query & -- & 64.5 & 86.3 & 93.5 \\
-\textbf{MPNet-base, + stage 2, 512 query (final)} & \textbf{\TBD} & \textbf{65.9} & 88.4 & 94.8 \\
+\textbf{MPNet-base, + stage 2, 512 query (final)} & \textbf{68.68} & \textbf{65.9} & 88.4 & 94.8 \\
 \midrule
 \multicolumn{5}{l}{\emph{Comparison only, eligibility not confirmed (Contriever)}} \\
 Dense retrieval, pretrained & 29.42 & 28.7 & 51.0 & 62.0 \\
@@ -181,14 +181,14 @@ all-mpnet-base-v2, stage 2, 512 query & 74.08 & 70.9 & 90.4 & 95.9 \\
 \end{table}
 
 \paragraph{Main comparison.} BM25, dense retrieval, and learning-to-rank fine-tuning form a clear
-ladder: 14.7\% for BM25 and 29.4\% for pretrained dense retrieval on Kaggle, then \TBD{} for our
+ladder: 14.7\% for BM25 and 29.4\% for pretrained dense retrieval on Kaggle, then 68.68\% for our
 two-stage fine-tuned model (65.9\% on validation). On validation, stage 1 alone reaches 58.6\%,
 hard negatives add 5.9 points, and reading 512-wordpiece queries adds 1.4 more. Fine-tuning matters most because the task's language gap is specific:
 reviews talk about experience while catalog entries list specifications, and only training on
 review--product pairs teaches the encoder to bridge the two.
 
 \paragraph{Cost of the eligible checkpoint.} The same two-stage recipe started from the excluded
-all-mpnet-base-v2 reached 70.9\% on validation, 5.0 points above our final model. That checkpoint had
+all-mpnet-base-v2 reached 70.9\% on validation and 74.08\% on Kaggle, 5.0 and 5.4 points above our final model. That checkpoint had
 already been trained on about a billion sentence pairs, including Amazon QA; our encoder learns matching
 from only 19{,}000 course pairs. Hard negatives helped the eligible model more (+5.9 versus +3.1 points at
 384-wordpiece queries), which suggests it had more near-duplicate confusions left to fix.
@@ -236,7 +236,7 @@ still cut, and training saw only 384. Starting from a general MLM checkpoint cos
 against a sentence-trained one, which we accepted to keep Amazon data out of training. Our checkpoint search also showed that model cards can be incomplete: the training table of
 all-mpnet-base-v2 omits a dataset that its own configuration file includes. Within these limits,
 two-stage contrastive fine-tuning of an MLM-pretrained encoder raised Recall@10 from 14.7\% for BM25 to
-\TBD{} on Kaggle.
+68.68\% on Kaggle.
 
 \paragraph{Reproducibility and tool use.} \texttt{run\_pipeline.sh} (or \texttt{run\_pipeline.ps1} on Windows)
 trains both stages and writes the Kaggle CSV; the README lists every step. The full run took about
